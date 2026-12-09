@@ -24,7 +24,7 @@ MATCHUPS = [("FAL-SG", "FAL-SG"), ("Q", "Q"), ("WoLF-PHC", "WoLF-PHC"),
 def play(game, a_name, b_name, iters, seed, slip=0.2, verbose=False):
     env = GAMES[game](slip=slip, seed=seed)
     def make(name, s):
-        kw = {"grid": (env.W, env.H)} if name == "FAL-SG" else {}
+        kw = {"grid": (env.W, env.H)} if name in ("FAL-SG", "DQN") else {}
         return AGENTS[name](seed=s, **kw)
     agents = [make(a_name, seed * 2 + 1), make(b_name, seed * 2 + 2)]
     rets = np.zeros((iters, 2))

@@ -573,3 +573,9 @@ class FALSG:
 
 
 AGENTS = {"FAL-SG": FALSG, "Q": QLearner, "WoLF-PHC": WoLFPHC}
+
+try:                                  # deep RL baseline (needs jax, flax, optax)
+    from dqn import DQN
+    AGENTS["DQN"] = DQN
+except ImportError:
+    pass
