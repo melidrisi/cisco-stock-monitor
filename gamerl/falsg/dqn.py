@@ -3,7 +3,8 @@ Independent Double DQN baseline (one network per player), in JAX/Flax.
 
 Observation: one-hot own position, one-hot opponent position, own/opponent finished flags and
 two bits of game state (gates open, etc.). MLP 2x128, Huber loss, Adam, replay buffer, target
-network, epsilon-greedy with linear decay. Each player treats the other as part of the
+network, epsilon-greedy with linear decay. Defaults come from tune_dqn.py (fastest learning
+in a 12-config sweep: eps decay 3000 steps, lr 1e-3, target update every 250 steps). Each player treats the other as part of the
 environment, as in Leibo et al. (2017).
 """
 import jax
@@ -28,8 +29,8 @@ class MLP(nn.Module):
 class DQN:
     name = "DQN"
 
-    def __init__(self, seed=0, grid=(7, 7), lr=5e-4, gamma=0.95, buffer=30000, batch=64,
-                 eps0=1.0, eps_min=0.05, eps_decay_steps=15000, target_every=500, learn_start=500,
+    def __init__(self, seed=0, grid=(7, 7), lr=1e-3, gamma=0.95, buffer=30000, batch=64,
+                 eps0=1.0, eps_min=0.05, eps_decay_steps=3000, target_every=250, learn_start=500,
                  hidden=128):
         self.W, self.H = grid
         self.obs_dim = 2 * self.W * self.H + 4

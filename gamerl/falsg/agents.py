@@ -331,9 +331,11 @@ class FALSG:
     name = "FAL-SG"
 
     def __init__(self, seed=0, n_explore=200, n_teach=20, refit_every=100, sigma=0.4,
-                 acc_decay=0.9, meta_eps=0.03, max_k=6, horizon=5, grid=(7, 7), p_wait=0.4, window=100000, n_discover=80):
+                 acc_decay=0.9, meta_eps=0.03, max_k=6, horizon=5, grid=(7, 7), p_wait=0.4, window=100000, n_discover=80,
+                 n_refits=3, meta_eps_decay=0.995, pair_margin=0.15):
         self.rng = np.random.default_rng(seed)
-        self.grid, self.p_wait, self.window, self.n_discover = grid, p_wait, window, n_discover                                           # [default]
+        self.grid, self.p_wait, self.window, self.n_discover = grid, p_wait, window, n_discover
+        self.n_refits, self.meta_eps_decay, self.pair_margin = n_refits, meta_eps_decay, pair_margin   # [default]                                           # [default]
         self.n_explore, self.n_teach, self.refit_every = n_explore, n_teach, refit_every  # [default]
         self.sigma, self.acc_decay, self.meta_eps = sigma, acc_decay, meta_eps            # [default]
         self.horizon = horizon
@@ -365,6 +367,7 @@ class FALSG:
         w = slice(max(0, len(self.my_feats) - self.window), None)
         self.my_abs.fit(self.my_feats[w])
         self.opp_abs.fit(self.opp_feats[w])
+        self.pair = None
         g_my = list(self.my_abs.label(self.my_feats))
         g_opp = list(self.opp_abs.label(self.opp_feats))
         self._merge_clusters(g_my, g_opp)
@@ -421,7 +424,11 @@ class FALSG:
         surplus = (self.M1 - self.sv1).clip(0) * (self.M2 - self.sv2).clip(0)
         surplus = surplus + self.tiebreak[: surplus.size].reshape(surplus.shape) * (surplus > 0)
         if (surplus > 0).any():
-            self.pair = np.unravel_index(int(np.argmax(surplus)), surplus.shape)
+            best = np.unravel_index(int(np.argmax(surplus)), surplus.shape)
+            cur = getattr(self, "pair", None)
+            keep = (cur is not None and cur[0] < surplus.shape[0] and cur[1] < surplus.shape[1]
+                    and surplus[cur] > 0 and surplus[cur] >= (1 - self.pair_margin) * surplus[best])
+            self.pair = cur if keep else best      # hysteresis: switch only for a clearly better pair
         else:
             self.pair = None
 
@@ -481,15 +488,19 @@ class FALSG:
         pred = self.predictor.predict(self.hist)
         self.pred = pred
         teaching = self.episode < self.n_explore + self.n_teach
-        if self.rng.random() < self.meta_eps:
+        meta_eps = self.meta_eps * self.meta_eps_decay ** max(0, self.episode - self.n_explore)
+        if self.rng.random() < meta_eps:
             self.mode, self.choice = "meta-explore", int(self.rng.integers(self.my_k))
         elif teaching and self.pair is not None:
             self.mode, self.choice = "teach", int(self.pair[0])
         elif self.acc < self.sigma or pred is None:
             self.mode, self.choice = "maximin", int(self.rng.choice(len(self.x_mm), p=self.x_mm))
         elif self.pair is not None and self.M1[self.pair[0], pred] > self.sv1:
-            # the predicted opponent strategy is compatible with my half of the targetable pair
-            self.mode, self.choice = "cooperate", int(self.pair[0])
+            # the predicted opponent strategy is compatible with my half of the targetable pair:
+            # play my best response among actions that keep BOTH players above security
+            ok = [a for a in range(self.my_k) if self.M1[a, pred] > self.sv1 and self.M2[a, pred] > self.sv2]
+            a = max(ok, key=lambda a: self.M1[a, pred]) if ok else int(self.pair[0])
+            self.mode, self.choice = "cooperate", int(a)
         else:
             self.mode, self.choice = "best-response", int(np.argmax(self.M1[:, pred]))
 
@@ -548,9 +559,9 @@ class FALSG:
         self.path_info.append({"waits": lead, "far": far, "final": cells[-1] if cells else st})
         self.opp_info.append(opp_info or {"lead": 0, "far": None, "final": None})
         self.episode += 1
-        if self.episode == self.n_explore or (self.episode > self.n_explore and
-                                               (self.episode - self.n_explore) % self.refit_every == 0):
-            self._refit()
+        since = self.episode - self.n_explore
+        if since >= 0 and since % self.refit_every == 0 and since // self.refit_every < self.n_refits:
+            self._refit()          # a few refits during burn-in, then the abstraction is frozen
         elif self.ready:
             m = self.my_map[int(self.my_abs.label(my_feat)[0])]
             o = self.opp_map[int(self.opp_abs.label(opp_feat)[0])]
