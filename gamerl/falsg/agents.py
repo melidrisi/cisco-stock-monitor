@@ -128,54 +128,95 @@ class WoLFPHC:
 # ELPH predictor (Jensen et al. 2005) and an ensemble with drift detection
 # =============================================================================
 class ELPH:
-    """Predicts the opponent's next abstract action from patterns in recent joint history.
-    A hypothesis is a subset of (lag, who, action) features from the last k joint actions.
-    The prediction comes from the matching hypothesis with the lowest entropy, with a
-    small penalty for little data. High-entropy hypotheses are pruned."""
+    """ELPH: Entropy Learned Pruned Hypothesis space, as specified in Jensen, Boley, Gini &
+    Schrater, "Rapid On-line Temporal Sequence Prediction by an Adaptive Agent", AAMAS 2005.
 
-    def __init__(self, k=2, max_subset=3, lam=1.2, min_count=2, prune_after=8):
-        self.k, self.max_subset, self.lam = k, max_subset, lam          # [default]
-        self.min_count, self.prune_after = min_count, prune_after       # [default]
-        self.table = defaultdict(Counter)
+    - Short-term memory (STM): FIFO of the n most recent observations (n = 7 in the paper).
+      Items keep their lag relative to the current event; no other time information.
+    - Hypotheses: every NON-EMPTY subset of the STM (2^n - 1 = 127 for n = 7), each a rule
+      "subset => next event" with a prediction-set of (event, count) pairs.
+    - Update: for each subset of the current STM, add the observed event to its prediction-set
+      (create the hypothesis if absent; add the event if new; otherwise increment its count).
+    - Pruning: a hypothesis whose prediction-set entropy
+          H = -sum_i (c_i/c_tot) log2(c_i/c_tot)
+      exceeds H_thresh is inconsistent and removed (H_thresh = 1.0 in the paper's
+      non-stationary experiments). No other decay or forgetting.
+    - Prediction: among hypotheses matching the current STM, choose the one with the lowest
+      reliable entropy
+          H_rel = -sum_i [c_i/(c_tot+1)] log2[c_i/(c_tot+1)] - [1/(c_tot+1)] log2[1/(c_tot+1)]
+      (one hypothetical "something else" observation, so a rule seen once scores 1, not 0)
+      and predict the most frequent event in its prediction-set.
+    - Order: predict from the current STM, then observe the event and update.
 
-    def _hyps(self, hist):
-        feats = []
-        for lag in range(1, self.k + 1):
-            if len(hist) >= lag:
-                m, o = hist[-lag]
-                feats += [(lag, "m", m), (lag, "o", o)]
-        hyps = [()]
-        for r in range(1, min(self.max_subset, len(feats)) + 1):
-            hyps += list(combinations(feats, r))
-        return hyps
+    Two parallel streams, as in the paper's rock-paper-scissors agent: the opponent's own past
+    actions, and my past actions (to detect an opponent that reacts to me). Both predict the
+    opponent's next action, and the prediction from the stream whose best hypothesis has the
+    lower H_rel is used.
+
+    Not specified in the paper, chosen here: ties in H_rel are broken by larger c_tot, then by
+    stream order; ties between events by the lowest action index; with no matching hypothesis,
+    the prediction is None.
+    """
+
+    def __init__(self, n=7, h_thresh=1.0, streams=("opp", "me")):
+        self.n, self.h_thresh, self.streams = n, h_thresh, streams
+        self.space = {s: {} for s in streams}          # pattern -> Counter(event -> count)
+        self.last_hrel = None
+
+    def _stm(self, hist, stream):
+        idx = 1 if stream == "opp" else 0
+        recent = hist[-self.n:]
+        return [(len(recent) - i, step[idx]) for i, step in enumerate(recent)]   # (lag, value)
 
     @staticmethod
-    def _entropy(c):
-        n = sum(c.values())
-        p = np.array(list(c.values()), float) / n
-        return float(-(p * np.log2(p)).sum()), n
+    def _patterns(stm):
+        out = []
+        for r in range(1, len(stm) + 1):
+            out.extend(combinations(stm, r))
+        return out
+
+    @staticmethod
+    def entropy(c):
+        tot = sum(c.values())
+        p = np.fromiter(c.values(), float) / tot
+        return float(-(p * np.log2(p)).sum())
+
+    @staticmethod
+    def reliable_entropy(c):
+        tot = sum(c.values())
+        p = np.fromiter(c.values(), float) / (tot + 1)
+        q = 1.0 / (tot + 1)
+        return float(-(p * np.log2(p)).sum() - q * np.log2(q))
 
     def predict(self, hist):
-        best, best_score = None, np.inf
-        for h in self._hyps(hist):
-            c = self.table.get(h)
-            if not c:
-                continue
-            H, n = self._entropy(c)
-            if n < self.min_count:
-                continue
-            score = H + 1.0 / n
-            if score < best_score:
-                best, best_score = c.most_common(1)[0][0], score
-        return best
+        best_key, best_pred = None, None
+        for si, stream in enumerate(self.streams):
+            space = self.space[stream]
+            for pat in self._patterns(self._stm(hist, stream)):
+                c = space.get(pat)
+                if not c:
+                    continue
+                key = (self.reliable_entropy(c), -sum(c.values()), si)
+                if best_key is None or key < best_key:
+                    top = max(c.values())
+                    best_key, best_pred = key, min(e for e, k in c.items() if k == top)
+        self.last_hrel = None if best_key is None else best_key[0]
+        return best_pred
 
     def update(self, hist, actual):
-        for h in self._hyps(hist):
-            c = self.table[h]
-            c[actual] += 1
-            n = sum(c.values())
-            if n >= self.prune_after and self._entropy(c)[0] > self.lam and h != ():
-                del self.table[h]
+        for stream in self.streams:
+            space = self.space[stream]
+            for pat in self._patterns(self._stm(hist, stream)):
+                c = space.get(pat)
+                if c is None:
+                    space[pat] = Counter({actual: 1})
+                    continue
+                c[actual] += 1
+                if self.entropy(c) > self.h_thresh:
+                    del space[pat]                      # inconsistent hypothesis: prune
+
+    def size(self):
+        return sum(len(v) for v in self.space.values())
 
 
 def jsd(p, q):
