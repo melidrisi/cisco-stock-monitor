@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategic Grid Games</title>
+<meta name="claude:search" content="An interactive replay viewer for two-player strategic grid games in 2D and 3D, each built to induce a classical normal-form game such as Prisoner's Dilemma, Chicken or Stag Hunt. Pick a game and scale, click a cell of the induced payoff matrix, and watch both players move step by step on a top-down board or an isometric multi-floor view. Similar to a game-theory sandbox or a board-game replay tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a precise lab instrument for game theorists, calm and exact.
+   IDEA: a tabletop game board under a referee's scoresheet (the payoff matrix).
+   PICTURE: the board itself, large, with both players' pieces and trails.
+   COLOUR and TYPE: slate board, blue P0 and orange P1 pieces, one red accent for conflict; IBM Plex Sans / Condensed.
+   LAYOUT: board left (or top), scoresheet and playback right; stacks below 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#0f1216);--panel:light-dark(#ffffff,#171b21);--ink:light-dark(#141821,#e8ebf0);--mute:light-dark(#5b6472,#9aa3b2);--line:light-dark(#dfe3e8,#2a313b);--tile:light-dark(#e9ecf0,#232a33);--tile2:light-dark(#dde2e8,#1c222a);--wall:light-dark(#3d4756,#5c6878);--stair:light-dark(#d9a400,#e0b12b);--p0:#2563eb;--p1:#f97316;--acc:#dc2626;--sel:light-dark(#eef3ff,#1b2740)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;margin:0;line-height:1.05;text-wrap:balance}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--p0);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:20px max(3vw,16px) 8px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:baseline}
+header h1{font-size:clamp(26px,3.4vw,38px)}
+header p{margin:0;color:var(--mute);font-size:15px}
+.pick{padding:4px max(3vw,16px) 10px;display:flex;flex-direction:column;gap:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 13px;min-height:36px;font-size:14px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+</style>
+<header><h1>Strategic grid games</h1><p>Two players, 2D and 3D maps, each verified to induce a classical 2×2 game.</p></header>
+<div class="pick"><div class="chips" id="fam" role="group" aria-label="Game"></div><div class="chips" id="scale" role="group" aria-label="Scale"></div></div>
+
+<style>
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);gap:16px;padding:6px max(3vw,16px) 28px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.board{display:flex;flex-direction:column;align-self:start}
+.fig{position:relative;min-height:440px;height:min(68vh,640px)}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+@media(max-width:600px){.fig{min-height:0;height:min(104vw,520px)}}
+.bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 14px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}
+.key{display:inline-flex;align-items:center;gap:6px}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+.sw{width:12px;height:12px;border-radius:3px;display:inline-block}
+.side{display:flex;flex-direction:column;gap:14px}
+.side .card{padding:16px}
+.side h2{font-size:24px;margin-bottom:4px}
+.meta{color:var(--mute);font-size:14px}
+.blurb{margin:8px 0 0;font-size:15px}
+</style>
+<main>
+  <section class="card board">
+    <div class="fig" id="fig"><canvas id="cv" aria-label="Game board"></canvas></div>
+    <div class="bar" id="legend"></div>
+  </section>
+  <aside class="side">
+    <div class="card"><h2 id="gtitle">Game</h2><div class="meta" id="gmeta"></div><p class="blurb" id="gblurb"></p></div>
+
+<style>
+table.nf{border-collapse:separate;border-spacing:4px;width:100%;margin-top:6px;font-variant-numeric:tabular-nums}
+.nf th{font-size:13px;font-weight:500;color:var(--mute);text-align:center;padding:2px 4px}
+.nf th.row{text-align:right}
+.nf td{padding:0}
+.nf button{width:100%;min-height:52px;border:1px solid var(--line);border-radius:8px;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:6px 4px}
+.nf button[aria-pressed=true]{background:var(--sel);border-color:var(--p0)}
+.nf button.ne{box-shadow:inset 0 0 0 2px var(--ink)}
+.nf .a{color:var(--p0);font-weight:600}.nf .b{color:var(--p1);font-weight:600}
+.verdict{margin-top:10px;font-size:15px}
+.ok{color:#15803d;font-weight:600}
+.small{font-size:13px;color:var(--mute)}
+</style>
+    <div class="card">
+      <h2 style="font-size:20px">Induced normal form</h2>
+      <div class="small">Mean payoffs (<span style="color:var(--p0);font-weight:600">P0</span>, <span style="color:var(--p1);font-weight:600">P1</span>) over simulated episodes. Outlined cells are pure Nash equilibria. Click a cell to watch that pair.</div>
+      <table class="nf" id="nf"></table>
+      <div class="verdict" id="verdict"></div>
+    </div>
+
+<style>
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;min-width:44px;min-height:44px;padding:0 12px;font-size:15px}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);min-width:84px}
+input[type=range]{width:100%;accent-color:var(--p0);height:28px}
+select{font:inherit;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);min-height:44px}
+.tline{display:flex;justify-content:space-between;font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
+.log{margin:10px 0 0;padding:0;list-style:none;font-size:14px;max-height:180px;overflow:auto}
+.log li{padding:4px 0;border-top:1px solid var(--line);display:flex;gap:10px}
+.log b{font-variant-numeric:tabular-nums;color:var(--mute);font-weight:500;min-width:3.2em}
+.ret{margin-top:8px;font-size:15px;font-variant-numeric:tabular-nums}
+</style>
+    <div class="card">
+      <h2 style="font-size:20px" id="ptitle">Playback</h2>
+      <div class="ctrl" style="margin-top:8px">
+        <button class="btn" id="b0" aria-label="Back to start">⏮</button>
+        <button class="btn" id="bp" aria-label="Step back">◀</button>
+        <button class="btn primary" id="bplay">Play</button>
+        <button class="btn" id="bn" aria-label="Step forward">▶</button>
+        <select id="speed" aria-label="Speed"><option value="420">Slow</option><option value="200" selected>Normal</option><option value="80">Fast</option></select>
+      </div>
+      <input type="range" id="scrub" min="0" max="1" value="0" aria-label="Time step">
+      <div class="tline"><span id="tnow">t = 0</span><span id="tmax"></span></div>
+      <div class="ctrl" style="margin-top:8px" id="epis"></div>
+      <div class="ctrl" style="margin-top:8px" id="views"></div>
+      <div class="ret" id="ret"></div>
+      <ul class="log" id="log"></ul>
+    </div>
+  </aside>
+</main>
+
+<script>
+{
+const DATA = /*__DATA__*/null;
+const games = DATA.games;
+const FAMS = [...new Set(games.map(g => g.family))];
+const SCALES = ["2D small", "2D large", "3D small", "3D large"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// canvas cannot parse light-dark(): resolve each custom property through a probe element
+const probe = document.createElement("span"); probe.style.display = "none"; document.body.appendChild(probe);
+let palette = {};
+const css = n => { if (!(n in palette)) { probe.style.color = `var(${n})`; palette[n] = getComputedStyle(probe).color; } return palette[n]; };
+const retheme = () => { palette = {}; draw(); };
+new MutationObserver(retheme).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retheme);
+let fam = FAMS[0], scale = SCALES[0], G = null, pair = [0, 0], epi = 0, t = 0, timer = null, mode = "iso";
+
+function findGame() { return games.find(g => g.family === fam && g.label === scale) || games.find(g => g.family === fam); }
+
+function chips() {
+  $("fam").innerHTML = FAMS.map(f => `<button class="chip" aria-pressed="${f === fam}" data-f="${esc(f)}">${esc(f)}</button>`).join("");
+  const avail = new Set(games.filter(g => g.family === fam).map(g => g.label));
+  $("scale").innerHTML = SCALES.map(s => `<button class="chip" aria-pressed="${s === scale}" data-s="${esc(s)}" ${avail.has(s) ? "" : "disabled style='opacity:.4'"}>${esc(s)}</button>`).join("");
+}
+$("fam").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (!b) return; fam = b.dataset.f; if (!findGame() || findGame().label !== scale) scale = findGame().label; load(); });
+$("scale").addEventListener("click", e => { const b = e.target.closest("[data-s]"); if (!b || b.disabled) return; scale = b.dataset.s; load(); });
+
+function load() {
+  stop(); chips(); G = findGame(); scale = G.label;
+  pair = (G.nash[0] || [0, 0]).slice(); epi = 0; t = 0;
+  $("gtitle").textContent = G.title;
+  const sh = G.shape.join(" × ");
+  $("gmeta").textContent = `${G.label} · ${sh}${G.dim === 3 ? " (x × y × floors)" : ""} · ${G.walls.length} walls · slip ${G.slip} · up to ${G.max_steps} steps`;
+  $("gblurb").textContent = G.blurb;
+  matrix(); legend(); views(); setEpisode();
+}
+
+function matrix() {
+  const S0 = G.strategies[0], S1 = G.strategies[1];
+  const ne = new Set(G.nash.map(e => e.join(",")));
+  let h = `<tr><th></th>${S1.map(s => `<th><span style="color:var(--p1)">P1</span> ${esc(s)}</th>`).join("")}</tr>`;
+  S0.forEach((s, i) => {
+    h += `<tr><th class="row"><span style="color:var(--p0)">P0</span> ${esc(s)}</th>` + S1.map((_, j) =>
+      `<td><button class="${ne.has(i + "," + j) ? "ne" : ""}" aria-pressed="${pair[0] === i && pair[1] === j}" data-p="${i},${j}"><span class="a">${G.A[i][j].toFixed(1)}</span><span class="b">${G.B[i][j].toFixed(1)}</span></button></td>`).join("") + "</tr>";
+  });
+  $("nf").innerHTML = h;
+  const nes = G.nash.length ? G.nash.map(([i, j]) => `(${esc(S0[i])}, ${esc(S1[j])})`).join("; ") : "none in pure strategies";
+  $("verdict").innerHTML = `Induced game: <span class="ok">${esc(G.induced)}</span> ${G.induced === G.family ? "✓ matches the design" : ""}<div class="small">Pure equilibria: ${nes}. Map seed found after ${G.tries} ${G.tries === 1 ? "try" : "tries"}.</div>`;
+}
+$("nf").addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (!b) return; pair = b.dataset.p.split(",").map(Number); epi = 0; t = 0; stop(); matrix(); setEpisode(); });
+
+function episodes() { return G.episodes[pair.join(",")]; }
+function ep() { return episodes()[epi]; }
+function setEpisode() {
+  const n = episodes().length;
+  $("epis").innerHTML = `<span class="small">Sample episode</span>` + Array.from({length: n}, (_, k) => `<button class="btn" aria-pressed="${k === epi}" data-e="${k}" style="${k === epi ? "border-color:var(--p0);background:var(--sel)" : ""}">${k + 1}</button>`).join("");
+  $("ptitle").textContent = `Playback: ${G.strategies[0][pair[0]]} vs ${G.strategies[1][pair[1]]}`;
+  $("scrub").max = ep().traj.length - 1; t = Math.min(t, ep().traj.length - 1); frame();
+}
+$("epis").addEventListener("click", e => { const b = e.target.closest("[data-e]"); if (!b) return; epi = +b.dataset.e; t = 0; stop(); setEpisode(); });
+
+function views() {
+  $("views").innerHTML = G.dim === 3 ? `<span class="small">3D view</span>` + [["iso", "Isometric"], ["floors", "Floors side by side"]].map(([k, l]) => `<button class="btn" data-v="${k}" style="${mode === k ? "border-color:var(--p0);background:var(--sel)" : ""}">${l}</button>`).join("") : "";
+}
+$("views").addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (!b) return; mode = b.dataset.v; views(); draw(); });
+
+function legend() {
+  const zs = Object.values(G.zones).filter(z => !z.hidden);
+  const seen = new Set();
+  const items = zs.filter(z => !seen.has(z.label) && seen.add(z.label)).map(z => `<span class="key"><span class="sw" style="background:${esc(z.color)}"></span>${esc(z.label)}</span>`);
+  $("legend").innerHTML = `<span class="key"><span class="dot" style="background:var(--p0)"></span>P0</span><span class="key"><span class="dot" style="background:var(--p1)"></span>P1</span>` + items.join("") +
+    `<span class="key"><span class="sw" style="background:var(--wall)"></span>wall</span>` + (G.dim === 3 ? `<span class="key"><span class="sw" style="background:var(--stair)"></span>stairs</span>` : "");
+}
+
+function frame() {
+  const E = ep(), last = E.traj.length - 1;
+  $("scrub").value = t; $("tnow").textContent = `t = ${t}`; $("tmax").textContent = `${last} steps`;
+  $("log").innerHTML = E.events.filter(([s]) => s <= t).map(([s, x]) => `<li><b>t=${s}</b>${esc(x)}</li>`).join("") || `<li><b>t=0</b>start</li>`;
+  $("ret").innerHTML = t === last ? `Episode return: <span style="color:var(--p0);font-weight:600">P0 ${E.returns[0]}</span> · <span style="color:var(--p1);font-weight:600">P1 ${E.returns[1]}</span>` : `<span class="small">Returns appear at the end of the episode.</span>`;
+  draw();
+}
+
+function play() { if (timer) return stop(); if (t >= ep().traj.length - 1) t = 0; $("bplay").textContent = "Pause"; tick(); }
+function tick() { timer = setTimeout(() => { if (t < ep().traj.length - 1) { t++; frame(); tick(); } else stop(); }, +$("speed").value); }
+function stop() { clearTimeout(timer); timer = null; $("bplay").textContent = "Play"; }
+$("bplay").onclick = play;
+$("b0").onclick = () => { stop(); t = 0; frame(); };
+$("bp").onclick = () => { stop(); t = Math.max(0, t - 1); frame(); };
+$("bn").onclick = () => { stop(); t = Math.min(ep().traj.length - 1, t + 1); frame(); };
+$("scrub").oninput = e => { stop(); t = +e.target.value; frame(); };
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowRight") { $("bn").click(); e.preventDefault(); }
+  if (e.key === "ArrowLeft") { $("bp").click(); e.preventDefault(); }
+  if (e.key === " ") { play(); e.preventDefault(); }
+});
+
+/* ---------------- drawing ---------------- */
+const cv = $("cv"), ctx = cv.getContext("2d");
+let CW = 0, CH = 0;
+function sizeCanvas() {
+  const r = $("fig").getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  CW = r.width; CH = r.height; cv.width = Math.round(CW * d); cv.height = Math.round(CH * d); ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+const fig = new ResizeObserver(() => { sizeCanvas(); draw(); }); fig.observe($("fig"));
+
+function sets() {
+  const key = c => c.join(",");
+  const walls = new Set(G.walls.map(key)), stairs = new Set(G.stairs.map(key));
+  const zone = new Map();
+  for (const z of Object.values(G.zones)) if (!z.hidden) for (const c of z.cells) zone.set(key(c), z);
+  const starts = G.starts.map(key);
+  return {key, walls, stairs, zone, starts};
+}
+function posAt(k) { const T = ep().traj; return T[Math.min(k, T.length - 1)]; }
+
+function draw() {
+  if (!G || !CW) return;
+  ctx.clearRect(0, 0, CW, CH);
+  if (G.dim === 2) panels([0]);
+  else if (mode === "iso") iso();
+  else panels([...Array(G.shape[2]).keys()]);
+}
+
+function panels(floors) {
+  const [W, H] = G.shape, n = floors.length, gap = 18, lab = n > 1 ? 22 : 0;
+  const fit = c => { const r = Math.ceil(n / c); return Math.min((CW - 24 - gap * (c - 1)) / (c * W), (CH - 24 - r * lab - gap * (r - 1)) / (r * H)); };
+  let cols = 1; for (let c = 2; c <= n; c++) if (fit(c) > fit(cols)) cols = c;
+  const rows = Math.ceil(n / cols), cs = Math.max(4, fit(cols));
+  const pw = cs * W, ph = cs * H;
+  const x0 = (CW - (cols * pw + gap * (cols - 1))) / 2, y0 = (CH - (rows * (ph + lab) + gap * (rows - 1))) / 2;
+  const S = sets();
+  floors.forEach((z, idx) => {
+    const ox = x0 + (idx % cols) * (pw + gap), oy = y0 + Math.floor(idx / cols) * (ph + lab + gap) + lab;
+    if (n > 1) { ctx.fillStyle = css("--mute"); ctx.font = "500 13px IBM Plex Sans, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`floor ${z}${z === 0 ? " (ground)" : ""}`, ox, oy - 7); }
+    const P = (x, y) => [ox + x * cs, oy + (H - 1 - y) * cs];
+    for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) {
+      const c = G.dim === 2 ? [x, y] : [x, y, z], k = S.key(c), [px, py] = P(x, y);
+      ctx.fillStyle = (x + y) % 2 ? css("--tile") : css("--tile2");
+      if (S.walls.has(k)) ctx.fillStyle = css("--wall");
+      ctx.fillRect(px, py, cs, cs);
+      const zn = S.zone.get(k);
+      if (zn && !S.walls.has(k)) { ctx.fillStyle = zn.color; ctx.globalAlpha = .85; ctx.fillRect(px + 1, py + 1, cs - 2, cs - 2); ctx.globalAlpha = 1; }
+      if (S.stairs.has(k)) { ctx.strokeStyle = css("--stair"); ctx.lineWidth = Math.max(1.5, cs / 9); for (let s = 1; s < 4; s++) { ctx.beginPath(); ctx.moveTo(px + cs * .2, py + cs * s / 4); ctx.lineTo(px + cs * .8, py + cs * s / 4); ctx.stroke(); } }
+      if (S.starts.includes(k)) { ctx.strokeStyle = css("--ink"); ctx.setLineDash([3, 3]); ctx.lineWidth = 1.2; ctx.strokeRect(px + 2, py + 2, cs - 4, cs - 4); ctx.setLineDash([]); }
+    }
+    for (let p = 0; p < 2; p++) {
+      const col = p ? css("--p1") : css("--p0");
+      ctx.strokeStyle = col; ctx.globalAlpha = .55; ctx.lineWidth = Math.max(2, cs / 6); ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath(); let pen = false;
+      for (let k = 0; k <= t; k++) {
+        const c = posAt(k)[p], on = G.dim === 2 || c[2] === z, [px, py] = P(c[0], c[1]);
+        if (on) { pen ? ctx.lineTo(px + cs / 2, py + cs / 2) : ctx.moveTo(px + cs / 2, py + cs / 2); pen = true; } else pen = false;
+      }
+      ctx.stroke(); ctx.globalAlpha = 1;
+      const c = posAt(t)[p];
+      if (G.dim === 2 || c[2] === z) piece(...P(c[0], c[1]).map(v => v + cs / 2), cs * .36, col, p);
+    }
+  });
+}
+
+function piece(x, y, r, col, p) {
+  ctx.beginPath(); ctx.arc(x, y + r * .25, r, 0, 7); ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = col; ctx.fill();
+  ctx.lineWidth = Math.max(1.5, r / 5); ctx.strokeStyle = "#fff"; ctx.stroke();
+  if (r > 7) { ctx.fillStyle = "#fff"; ctx.font = `600 ${Math.round(r * 1.05)}px IBM Plex Sans, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(p, x, y + 1); ctx.textBaseline = "alphabetic"; }
+}
+
+function iso() {
+  const [W, H, F] = G.shape, S = sets();
+  const span = W + H, k = .72;
+  const tw = Math.min((CW - 40) * 2 / span, (CH - 50) / (span / 4 * (1 + k * (F - 1)) + .6));
+  const dh = span * tw / 4, fh = dh * k, wh = tw * .32;
+  const ox = CW / 2 - (W - H) * tw / 4, oy = (CH - (dh + fh * (F - 1))) / 2 + wh;
+  const pt = (x, y, z) => { const yy = H - y; return [ox + (x - yy) * tw / 2, oy + (x + yy) * tw / 4 + (F - 1 - z) * fh]; };
+  const quad = (x, y, z, lift = 0) => [pt(x, y + 1, z), pt(x + 1, y + 1, z), pt(x + 1, y, z), pt(x, y, z)].map(([a, b]) => [a, b - lift]);
+  const poly = (ps, fill, stroke) => { ctx.beginPath(); ps.forEach(([a, b], i) => i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); } };
+  const center = (c, lift = 0) => { const [a, b] = pt(c[0] + .5, c[1] + .5, c[2]); return [a, b - lift]; };
+  const order = []; for (let x = 0; x < W; x++) for (let y = H - 1; y >= 0; y--) order.push([x, y]);
+  order.sort((a, b) => (a[0] - a[1]) - (b[0] - b[1]));
+  for (let z = 0; z < F; z++) {
+    ctx.globalAlpha = .92;
+    for (const [x, y] of order) {
+      const kk = S.key([x, y, z]), zn = S.zone.get(kk);
+      poly(quad(x, y, z), zn && !S.walls.has(kk) ? zn.color : ((x + y) % 2 ? css("--tile") : css("--tile2")), css("--line"));
+      if (S.starts.includes(kk)) poly(quad(x, y, z), null, css("--ink"));
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = css("--mute"); ctx.font = "500 12px IBM Plex Sans, sans-serif"; ctx.textAlign = "right";
+    const [lx, ly] = pt(0, H, z); ctx.fillText(`floor ${z}`, lx - 8, ly + 4);
+    for (const [x, y] of order) {
+      const kk = S.key([x, y, z]);
+      if (S.walls.has(kk)) {
+        const top = quad(x, y, z, wh), base = quad(x, y, z);
+        poly([base[3], base[2], top[2], top[3]], css("--wall")); poly([base[2], base[1], top[1], top[2]], css("--wall"));
+        poly(top, css("--wall"), "rgba(255,255,255,.25)");
+      }
+      if (S.stairs.has(kk) && z < F - 1 && S.stairs.has(S.key([x, y, z + 1]))) {
+        const [a, b] = center([x, y, z]), [c2, d2] = center([x, y, z + 1]);
+        ctx.strokeStyle = css("--stair"); ctx.lineWidth = Math.max(2, tw / 7); ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c2, d2); ctx.stroke();
+      }
+    }
+    for (let p = 0; p < 2; p++) {
+      const col = p ? css("--p1") : css("--p0");
+      ctx.strokeStyle = col; ctx.globalAlpha = .6; ctx.lineWidth = Math.max(2, tw / 7); ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let s = 1; s <= t; s++) {
+        const a = posAt(s - 1)[p], b = posAt(s)[p];
+        if (Math.max(a[2], b[2]) !== z) continue;
+        const [x1, y1] = center(a, tw * .2), [x2, y2] = center(b, tw * .2); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+      }
+      ctx.stroke(); ctx.globalAlpha = 1;
+      const c = posAt(t)[p];
+      if (c[2] === z) { const [a, b] = center(c, tw * .3); piece(a, b, tw * .26, col, p); }
+    }
+  }
+}
+
+load();
+}
+</script>
+</body>
+</html>
